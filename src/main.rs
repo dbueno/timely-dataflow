@@ -4,5 +4,6 @@ mod scheduler;
 mod types;
 
 fn main() {
+    env_logger::init();
     println!("Hello, Nix!");
 }

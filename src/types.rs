@@ -2,6 +2,7 @@
 //! Dataflow System" (SOSP 2013), §2.
 
 use std::cmp::Ordering;
+use std::fmt;
 
 /// Index of a vertex in the dataflow graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -298,5 +299,63 @@ impl Graph {
     pub fn outputs(&self) -> impl Iterator<Item = VertexId> + '_ {
         self.vertex_ids()
             .filter(|&v| matches!(self.node(v), Node::Output))
+    }
+}
+
+impl fmt::Display for VertexId {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "v{}", self.0)
+    }
+}
+
+impl fmt::Display for EdgeId {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "e{}", self.0)
+    }
+}
+
+/// `(epoch, ⟨c1, …, ck⟩)`, as in the paper.
+impl fmt::Display for Timestamp {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "({}, ⟨", self.epoch)?;
+        for (i, c) in self.counters.iter().enumerate() {
+            if i > 0 {
+                write!(f, ", ")?;
+            }
+            write!(f, "{c}")?;
+        }
+        write!(f, "⟩)")
+    }
+}
+
+impl fmt::Display for Location {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Location::Vertex(v) => v.fmt(f),
+            Location::Edge(e) => e.fmt(f),
+        }
+    }
+}
+
+/// `time@location`.
+impl fmt::Display for Pointstamp {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{}@{}", self.time, self.location)
+    }
+}
+
+/// Same as `Debug`, so new variants need no change here.
+impl fmt::Display for Message {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        write!(f, "{self:?}")
+    }
+}
+
+impl fmt::Display for Event {
+    fn fmt(&self, f: &mut fmt::Formatter) -> fmt::Result {
+        match self {
+            Event::Message { edge, msg, time } => write!(f, "msg {msg} at {time}@{edge}"),
+            Event::Notification { vertex, time } => write!(f, "notify at {time}@{vertex}"),
+        }
     }
 }
