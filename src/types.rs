@@ -169,14 +169,28 @@ impl Context {
         }
     }
 
-    /// `this.SendBy(e, m, t)`.
-    pub fn send_by(&mut self, _edge: EdgeId, _msg: Message, _time: Timestamp) {
-        unimplemented!()
+    /// `this.SendBy(e, m, t)`. Panics if `time` is not `≥` the callback's time.
+    pub fn send_by(&mut self, edge: EdgeId, msg: Message, time: Timestamp) {
+        self.check_time("send_by", &time);
+        self.generated.push(Event::Message { edge, msg, time });
     }
 
-    /// `this.NotifyAt(t)`.
-    pub fn notify_at(&mut self, _time: Timestamp) {
-        unimplemented!()
+    /// `this.NotifyAt(t)`. Panics if `time` is not `≥` the callback's time.
+    pub fn notify_at(&mut self, time: Timestamp) {
+        self.check_time("notify_at", &time);
+        self.generated.push(Event::Notification {
+            vertex: self.vertex,
+            time,
+        });
+    }
+
+    fn check_time(&self, method: &str, time: &Timestamp) {
+        assert!(
+            *time >= self.time,
+            "{:?}: {method} at {time:?}, earlier than or incomparable to callback time {:?}",
+            self.vertex,
+            self.time,
+        );
     }
 }
 
