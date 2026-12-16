@@ -27,8 +27,11 @@
               cargo
               rustc
               rustfmt
-              pre-commit
               rustPackages.clippy
+              rust-analyzer
+              cargo-nextest
+              sccache
+              pre-commit
             ];
             RUST_SRC_PATH = rustPlatform.rustLibSrc;
           };
