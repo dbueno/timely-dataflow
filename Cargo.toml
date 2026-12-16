@@ -1,8 +1,8 @@
 [package]
-name = "rust-hello"
+name = "naiad"
 version = "0.1.0"
 edition = "2021"
 
 [[bin]]
-name = "rust-hello"
+name = "naiad"
 path = "src/main.rs"
