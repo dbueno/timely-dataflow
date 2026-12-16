@@ -204,3 +204,81 @@ pub trait Vertex {
     /// `v.OnNotify(t)`: no further `OnRecv` at any `t' ≤ time` will occur.
     fn on_notify(&mut self, ctx: &mut Context, time: Timestamp);
 }
+
+/// A vertex of the dataflow graph. Inputs, outputs, and the loop vertices are
+/// system-provided (§2.1); only operators run user callbacks.
+pub enum Node {
+    /// Receives messages labeled with epochs from an external producer, which
+    /// the scheduler injects on its outgoing edges.
+    Input,
+    /// Emits the messages it receives to an external consumer.
+    Output,
+    /// A user vertex.
+    Operator(Box<dyn Vertex>),
+    /// An ingress, egress or feedback vertex: forwards each message it
+    /// receives with its timestamp adjusted by the action.
+    Loop(TimestampAction),
+}
+
+/// A timely dataflow graph. Ids index `nodes` and `edges`.
+#[derive(Default)]
+pub struct Graph {
+    pub nodes: Vec<Node>,
+    pub edges: Vec<Edge>,
+}
+
+impl Graph {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn add_node(&mut self, node: Node) -> VertexId {
+        self.nodes.push(node);
+        VertexId(self.nodes.len() - 1)
+    }
+
+    pub fn add_edge(&mut self, src: VertexId, dst: VertexId) -> EdgeId {
+        self.edges.push(Edge { src, dst });
+        EdgeId(self.edges.len() - 1)
+    }
+
+    pub fn node(&self, v: VertexId) -> &Node {
+        &self.nodes[v.0]
+    }
+
+    pub fn node_mut(&mut self, v: VertexId) -> &mut Node {
+        &mut self.nodes[v.0]
+    }
+
+    pub fn edge(&self, e: EdgeId) -> Edge {
+        self.edges[e.0]
+    }
+
+    /// Edges leaving `v`.
+    pub fn outgoing(&self, v: VertexId) -> impl Iterator<Item = EdgeId> + '_ {
+        self.edge_ids().filter(move |&e| self.edge(e).src == v)
+    }
+
+    /// Edges entering `v`.
+    pub fn incoming(&self, v: VertexId) -> impl Iterator<Item = EdgeId> + '_ {
+        self.edge_ids().filter(move |&e| self.edge(e).dst == v)
+    }
+
+    pub fn vertex_ids(&self) -> impl Iterator<Item = VertexId> {
+        (0..self.nodes.len()).map(VertexId)
+    }
+
+    pub fn edge_ids(&self) -> impl Iterator<Item = EdgeId> {
+        (0..self.edges.len()).map(EdgeId)
+    }
+
+    pub fn inputs(&self) -> impl Iterator<Item = VertexId> + '_ {
+        self.vertex_ids()
+            .filter(|&v| matches!(self.node(v), Node::Input))
+    }
+
+    pub fn outputs(&self) -> impl Iterator<Item = VertexId> + '_ {
+        self.vertex_ids()
+            .filter(|&v| matches!(self.node(v), Node::Output))
+    }
+}
