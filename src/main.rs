@@ -4,6 +4,8 @@ mod distinct_count;
 #[allow(dead_code)]
 mod scheduler;
 #[allow(dead_code)]
+mod summary;
+#[allow(dead_code)]
 mod types;
 
 fn main() {
