@@ -1,6 +1,10 @@
 //! The structure of a timely dataflow graph (§2.1).
 
-use crate::types::{EdgeId, TimestampAction, Vertex, VertexId};
+use crate::{
+    app::{Semiring, WeightedGraph},
+    summary::PathSummary,
+    types::{EdgeId, Location, TimestampAction, Vertex, VertexId},
+};
 
 /// A directed edge from `src` to `dst`. Messages sent on it by `src` with
 /// `SendBy` are delivered to `dst` with `OnRecv`.
@@ -86,5 +90,34 @@ impl Graph {
     pub fn outputs(&self) -> impl Iterator<Item = VertexId> + '_ {
         self.vertex_ids()
             .filter(|&v| matches!(self.node(v), Node::Output))
+    }
+}
+
+impl WeightedGraph for Graph {
+    type Node = Location;
+    type Weight = PathSummary;
+    fn nodes(&self) -> impl Iterator<Item = Location> {
+        self.vertex_ids()
+            .map(Location::Vertex)
+            .chain(self.edge_ids().map(Location::Edge))
+    }
+
+    fn successors(&self, n: Location) -> impl Iterator<Item = (Location, PathSummary)> {
+        match n {
+            Location::Edge(id) => {
+                let next = Location::Vertex(self.edge(id).dst);
+                vec![(next, PathSummary::one())].into_iter()
+            }
+            Location::Vertex(id) => {
+                let w = match self.node(id) {
+                    Node::Loop(a) => PathSummary::from_action(*a),
+                    _ => PathSummary::one(),
+                };
+                self.outgoing(id)
+                    .map(|e| (Location::Edge(e), w.clone()))
+                    .collect::<Vec<_>>()
+                    .into_iter()
+            }
+        }
     }
 }

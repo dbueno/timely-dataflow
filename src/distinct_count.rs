@@ -11,7 +11,7 @@ use crate::{
     scheduler::Scheduler,
 };
 
-#[derive(Default)]
+#[derive(Default, PartialEq, Eq)]
 pub struct DistinctCount {
     counts: HashMap<Timestamp, HashMap<Message, usize>>,
 }

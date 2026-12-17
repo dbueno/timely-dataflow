@@ -33,19 +33,34 @@ impl Timestamp {
         }
     }
 
+    pub fn next(&self, action: &TimestampAction) -> Self {
+        use TimestampAction::*;
+        match action {
+            Ingress => self.ingress(),
+            Egress => self.egress(),
+            Feedback => self.feedback(),
+        }
+    }
+
     /// Ingress: `(e, ⟨c1..ck⟩) -> (e, ⟨c1..ck, 0⟩)`.
     pub fn ingress(&self) -> Self {
-        unimplemented!()
+        let mut r = self.clone();
+        r.counters.push(0);
+        r
     }
 
     /// Egress: `(e, ⟨c1..ck, ck+1⟩) -> (e, ⟨c1..ck⟩)`.
     pub fn egress(&self) -> Self {
-        unimplemented!()
+        let mut r = self.clone();
+        r.counters.pop();
+        r
     }
 
     /// Feedback: `(e, ⟨c1..ck⟩) -> (e, ⟨c1..ck + 1⟩)`.
     pub fn feedback(&self) -> Self {
-        unimplemented!()
+        let mut r = self.clone();
+        *r.counters.last_mut().unwrap() += 1;
+        r
     }
 }
 
