@@ -4,8 +4,9 @@ use std::collections::{HashMap, VecDeque};
 
 use crate::{
     app::WeightedGraph,
+    graph::Graph,
     summary::PathSummary,
-    types::{Event, Graph, Location, Message, Pointstamp, Timestamp, VertexId},
+    types::{Event, Location, Message, Pointstamp, Timestamp, VertexId},
 };
 
 /// The counts kept for each active pointstamp.

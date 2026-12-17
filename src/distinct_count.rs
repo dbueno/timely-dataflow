@@ -7,8 +7,8 @@ use crate::types::{
 };
 
 use crate::{
+    graph::{Graph, Node},
     scheduler::Scheduler,
-    types::{Graph, Node},
 };
 
 #[derive(Default)]

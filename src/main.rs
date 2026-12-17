@@ -2,6 +2,8 @@
 mod app;
 mod distinct_count;
 #[allow(dead_code)]
+mod graph;
+#[allow(dead_code)]
 mod scheduler;
 #[allow(dead_code)]
 mod summary;
