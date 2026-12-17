@@ -32,8 +32,16 @@ pub struct Scheduler {
 impl Scheduler {
     /// Computes `Ψ` and makes an active pointstamp at each input for epoch 0,
     /// with occurrence count one and precursor count zero.
-    pub fn new(_graph: Graph) -> Self {
-        unimplemented!()
+    pub fn new(graph: Graph) -> Self {
+        let summaries = Self::compute_summaries(&graph);
+        Scheduler {
+            graph,
+            summaries,
+            active: Default::default(),
+            queue: Default::default(),
+            input_epochs: Default::default(),
+            output: Default::default(),
+        }
     }
 
     /// Computes `Ψ[l1, l2]` for every pair of connected locations.
@@ -59,8 +67,24 @@ impl Scheduler {
 
     /// Feeds `msg` into `input` at its current epoch, on each of its outgoing
     /// edges. Panics if the input is closed.
-    pub fn push_input(&mut self, _input: VertexId, _msg: Message) {
-        unimplemented!()
+    pub fn push_input(&mut self, input: VertexId, msg: Message) {
+        let epoch = self
+            .input_epochs
+            .entry(input)
+            .or_insert_with(|| Some(0))
+            .unwrap();
+        for edge in self.graph.outgoing(input) {
+            let e = Event::Message {
+                edge: edge,
+                msg: msg.clone(),
+                time: Timestamp {
+                    epoch,
+                    counters: vec![0],
+                },
+            };
+            log::trace!("push: {input} {e}");
+            self.queue.push_back(e);
+        }
     }
 
     /// Marks `input`'s current epoch complete: adds the pointstamp for the

@@ -124,7 +124,8 @@ pub struct Pointstamp {
 /// The data carried on edges. Add a variant for each kind of record.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum Message {
-    Int(i64),
+    Record(usize),
+    Count(Box<Message>, usize),
 }
 
 /// An unprocessed event: a queued `OnRecv` or `OnNotify` invocation.
