@@ -60,8 +60,20 @@ impl Timestamp {
 /// `(0, ⟨1⟩)` and `(1, ⟨0⟩)` are incomparable, as are timestamps from
 /// different loop contexts.
 impl PartialOrd for Timestamp {
-    fn partial_cmp(&self, _other: &Self) -> Option<Ordering> {
-        unimplemented!()
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        if self.counters.len() != other.counters.len() {
+            // different loop contexts are incomparable
+            return None;
+        }
+        match (
+            self.epoch.cmp(&other.epoch),
+            self.counters.cmp(&other.counters),
+        ) {
+            (x, y) if x == y => Some(x),
+            (Ordering::Equal, y) => Some(y),
+            (x, Ordering::Equal) => Some(x),
+            _ => None,
+        }
     }
 }
 
