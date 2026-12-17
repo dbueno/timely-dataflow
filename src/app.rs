@@ -55,9 +55,53 @@ pub trait WeightedGraph {
 /// The `⊕`-sum of the weights of all paths from `source` to each node.
 /// Nodes with no path from `source` (weight `0`) are absent. `source` maps
 /// to `1` (the empty path).
+///
+/// # How it works
+///
+/// Write `A[y]` for the answer at `y` (the sum over all paths `source → y`)
+/// and `A⁺(p, y)` for the sum over the nonempty paths `p → y`. The solver
+/// keeps two maps (a missing entry is `0`):
+///
+/// - `d[y]`: the sum of the path weights to `y` found so far.
+/// - `r[p]`: the residual at `p`, the part of `d[p]` not yet extended along
+///   `p`'s arcs.
+///
+/// The key invariant, true before and after each step, is that the answer is
+/// what has been found plus what the pending residuals will still produce:
+///
+/// ```text
+/// A[y] = d[y] ⊕ ⨁_p r[p] ⊗ A⁺(p, y)        for every y      (I)
+/// ```
+///
+/// Also, every `p` with `r[p] ≠ 0` is in the queue (Q), and every value
+/// added to `d[n]` is added to `r[n]` at the same time, so `d[n] ⊗ A⁺(n, y)`
+/// is always one of the terms the right side of (I) adds up (D).
+///
+/// - Initially `d[source] = r[source] = 1` and the rest are `0`. The right
+///   side is `1 ⊕ A⁺(source, source) = A[source]` at the source and
+///   `A⁺(source, y) = A[y]` elsewhere, so (I) holds.
+/// - A step takes `q` off the queue and zeroes `r[q] = R`. It must put back
+///   the term `R ⊗ A⁺(q, y)` that this removes from (I). A nonempty path
+///   from `q` is one arc `q → n` with weight `w`, then either nothing (so
+///   `y = n`) or a nonempty path from `n`:
+///
+///   ```text
+///   R ⊗ A⁺(q, y) = ⨁_{q→n} (R ⊗ w) ⊗ ([n = y] ⊕ A⁺(n, y))
+///   ```
+///
+///   So for each arc, adding `x = R ⊗ w` to both `d[n]` (the `[n = y]`
+///   part) and `r[n]` (the `A⁺(n, y)` part) puts the term back exactly,
+///   using only associativity, commutativity and distributivity. Pushing `n`
+///   keeps (Q).
+/// - If `d[n] ⊕ x = d[n]`, the step adds nothing to `d[n]` or `r[n]`. That
+///   is still exact: `d[n] ⊕ x = d[n]` covers the `[n = y]` part, and by
+///   (D) and distributivity, `d[n] ⊗ A⁺ ⊕ x ⊗ A⁺ = (d[n] ⊕ x) ⊗ A⁺ =
+///   d[n] ⊗ A⁺`, which covers the rest. This skip is what makes cycles end:
+///   in a 0-closed semiring, extending around a cycle eventually stops
+///   changing `d`.
+/// - When the queue is empty, (Q) gives `r = 0` everywhere, and (I) gives
+///   `d[y] = A[y]`.
 pub fn single_source<G: WeightedGraph>(g: &G, source: G::Node) -> HashMap<G::Node, G::Weight> {
-    // d[n]: best weight found so far. r[n]: weight added to d[n] since n
-    // was last relaxed, still to be propagated to n's successors.
     let mut d: HashMap<G::Node, G::Weight> = HashMap::new();
     let mut r: HashMap<G::Node, G::Weight> = HashMap::new();
     let mut queue = VecDeque::new();
@@ -70,10 +114,13 @@ pub fn single_source<G: WeightedGraph>(g: &G, source: G::Node) -> HashMap<G::Nod
 
     while let Some(q) = queue.pop_front() {
         queued.remove(&q);
+        // Take q's residual; it is re-added below as one arc's worth of
+        // progress at each successor.
         let residual = r
             .insert(q, G::Weight::zero())
             .unwrap_or_else(G::Weight::zero);
         for (n, w) in g.successors(q) {
+            // x = R ⊗ w: the new paths to n that go through this arc.
             let extended = residual.times(&w);
             if extended.is_zero() {
                 continue;
@@ -81,8 +128,12 @@ pub fn single_source<G: WeightedGraph>(g: &G, source: G::Node) -> HashMap<G::Nod
             let old = d.get(&n).cloned().unwrap_or_else(G::Weight::zero);
             let new = old.plus(&extended);
             if new == old {
+                // Absorbed: d[n] already covers x and everything x would
+                // lead to.
                 continue;
             }
+            // Record the new paths at n, and leave them in r[n] to be
+            // extended past n later.
             d.insert(n, new);
             let rn = r.get(&n).cloned().unwrap_or_else(G::Weight::zero);
             r.insert(n, rn.plus(&extended));
