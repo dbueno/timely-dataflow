@@ -2,7 +2,10 @@
 
 use std::collections::{HashMap, VecDeque};
 
-use crate::types::{Event, Graph, Location, Message, PathSummary, Pointstamp, Timestamp, VertexId};
+use crate::{
+    app::WeightedGraph,
+    types::{Event, Graph, Location, Message, PathSummary, Pointstamp, Timestamp, VertexId},
+};
 
 /// The counts kept for each active pointstamp.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

@@ -4,6 +4,8 @@
 use std::cmp::Ordering;
 use std::fmt;
 
+use crate::app::{Semiring, WeightedGraph};
+
 /// Index of a vertex in the dataflow graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct VertexId(pub usize);
@@ -114,6 +116,12 @@ impl PathSummary {
 
     /// The summary of following `self` and then `next`.
     pub fn then(&self, _next: &PathSummary) -> PathSummary {
+        unimplemented!()
+    }
+}
+
+impl Semiring for PathSummary {
+    fn zero() -> Self {
         unimplemented!()
     }
 }
