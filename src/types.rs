@@ -4,8 +4,6 @@
 use std::cmp::Ordering;
 use std::fmt;
 
-use crate::app::WeightedGraph;
-
 /// Index of a vertex in the dataflow graph.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct VertexId(pub usize);

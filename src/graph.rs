@@ -96,6 +96,7 @@ impl Graph {
 impl WeightedGraph for Graph {
     type Node = Location;
     type Weight = PathSummary;
+
     fn nodes(&self) -> impl Iterator<Item = Location> {
         self.vertex_ids()
             .map(Location::Vertex)

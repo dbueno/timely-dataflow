@@ -1,16 +1,14 @@
 //! Path summaries (§2.3): the effect of a path through the dataflow graph on
 //! the timestamps that travel along it.
 
-use std::path::Path;
-
 use crate::app::{Semiring, ZeroClosed};
 use crate::types::{Timestamp, TimestampAction};
 
 /// The effect of a path through the graph on a timestamp: the composition of
 /// the timestamp actions of the ingress, egress and feedback vertices on it
 /// (§2.3). `Ψ[l1, l2]` is the minimal summary over all paths from `l1` to
-/// `l2`.
-#[derive(Clone, Debug, Default)]
+/// `l2`. Path summaries are maintained in canonical form.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Hash)]
 pub struct PathSummary {
     actions: Option<Vec<TimestampAction>>,
 }
@@ -45,10 +43,10 @@ impl PathSummary {
         }
     }
 
-    pub fn simplify(actions: impl IntoIterator<Item = TimestampAction>) -> Vec<TimestampAction> {
+    /// Simplify actions into canonical form
+    fn simplify(actions: impl IntoIterator<Item = TimestampAction>) -> Vec<TimestampAction> {
         use TimestampAction::*;
         let mut out = Vec::new();
-        let mut s = self.actions.unwrap().clone();
         for a in actions {
             if a == Egress {
                 while out.last() == Some(&Feedback) {
@@ -65,14 +63,6 @@ impl PathSummary {
     }
 }
 
-impl PartialEq for PathSummary {
-    fn eq(&self, other: &Self) -> bool {
-        PathSummary::simplify(self.actions) == PathSummary::simplify(other.actions)
-    }
-}
-
-impl Eq for PathSummary {}
-
 impl ZeroClosed for PathSummary {}
 
 impl Semiring for PathSummary {
@@ -86,8 +76,19 @@ impl Semiring for PathSummary {
         }
     }
 
+    // Needs to return `self` on a tie
     fn plus(&self, other: &Self) -> Self {
-        unimplemented!()
+        match (&self.actions, &other.actions) {
+            (None, _) => other.clone(),
+            (_, None) => self.clone(),
+            (Some(x), Some(y)) => {
+                if x == y {
+                    return self.clone();
+                } else {
+                    panic!("not equal shape")
+                }
+            }
+        }
     }
 
     fn times(&self, other: &Self) -> Self {
