@@ -30,7 +30,6 @@
               rustPackages.clippy
               rust-analyzer
               cargo-nextest
-              sccache
               pre-commit
             ];
             RUST_SRC_PATH = rustPlatform.rustLibSrc;
