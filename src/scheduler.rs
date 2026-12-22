@@ -385,6 +385,26 @@ mod tests {
         assert!(s.active.is_empty());
     }
 
+    /// Input → ingress → `body` → egress → output, with a feedback vertex from
+    /// `body`'s output 0 back to it; output 1 leaves the loop. Returns the
+    /// scheduler and the input and output vertices.
+    fn loop_graph(body: impl Vertex + 'static) -> (Scheduler, VertexId, VertexId) {
+        let mut g = Graph::new();
+        let input = g.add_node(Node::Input);
+        let ingress = g.add_node(Node::Loop(TimestampAction::Ingress));
+        let body = g.add_node(Node::Operator(Box::new(body)));
+        let feedback = g.add_node(Node::Loop(TimestampAction::Feedback));
+        let egress = g.add_node(Node::Loop(TimestampAction::Egress));
+        let output = g.add_node(Node::Output);
+        g.add_edge(input, ingress);
+        g.add_edge(ingress, body);
+        g.add_edge(body, feedback);
+        g.add_edge(body, egress);
+        g.add_edge(feedback, body);
+        g.add_edge(egress, output);
+        (Scheduler::new(g), input, output)
+    }
+
     /// Sends each message around the loop (output 0) three times, then out of
     /// it (output 1).
     struct ThreeTimes;
@@ -402,25 +422,62 @@ mod tests {
 
     #[test]
     fn message_goes_around_a_loop() {
-        let mut g = Graph::new();
-        let input = g.add_node(Node::Input);
-        let ingress = g.add_node(Node::Loop(TimestampAction::Ingress));
-        let body = g.add_node(Node::Operator(Box::new(ThreeTimes)));
-        let feedback = g.add_node(Node::Loop(TimestampAction::Feedback));
-        let egress = g.add_node(Node::Loop(TimestampAction::Egress));
-        let output = g.add_node(Node::Output);
-        g.add_edge(input, ingress);
-        g.add_edge(ingress, body);
-        g.add_edge(body, feedback);
-        g.add_edge(body, egress);
-        g.add_edge(feedback, body);
-        g.add_edge(egress, output);
-        let mut s = Scheduler::new(g);
-
+        let (mut s, input, output) = loop_graph(ThreeTimes);
         s.push_input(input, Message::Record(7));
         s.close_input(input);
         s.run();
         assert_eq!(s.output, [(output, Message::Record(7), Timestamp::new(0))]);
+        assert!(s.queue.is_empty());
+        assert!(s.active.is_empty());
+    }
+
+    /// Asks for notifications at iterations 3, 2, 1, 0, in that order. Each
+    /// one reports the messages received so far (output 1) and sends a message
+    /// to the next iteration (output 0).
+    #[derive(Default)]
+    struct Countdown {
+        received: usize,
+    }
+
+    impl Vertex for Countdown {
+        fn on_recv(&mut self, ctx: &mut Context, _edge: EdgeId, _msg: Message, time: Timestamp) {
+            self.received += 1;
+            if time.counters[0] == 0 {
+                for i in (0..=3).rev() {
+                    ctx.notify_at(Timestamp {
+                        epoch: time.epoch,
+                        counters: vec![i],
+                    });
+                }
+            }
+        }
+
+        fn on_notify(&mut self, ctx: &mut Context, time: Timestamp) {
+            let i = time.counters[0];
+            let report = Message::Count(Box::new(Message::Record(i as usize)), self.received);
+            ctx.send_by(ctx.output(1), report, time.clone());
+            if i < 3 {
+                ctx.send_by(ctx.output(0), Message::Record(0), time);
+            }
+        }
+    }
+
+    #[test]
+    fn iterations_are_notified_in_order() {
+        let (mut s, input, output) = loop_graph(Countdown::default());
+
+        s.push_input(input, Message::Record(0));
+        s.run();
+        assert_eq!(s.output, [], "the input can still send at epoch 0");
+
+        s.close_input(input);
+        s.run();
+        // iteration i has seen the first message and one from each before it
+        let report = |i| {
+            let msg = Message::Count(Box::new(Message::Record(i)), i + 1);
+            (output, msg, Timestamp::new(0))
+        };
+        assert_eq!(s.output, [0, 1, 2, 3].map(report));
         assert!(s.queue.is_empty());
         assert!(s.active.is_empty());
     }
