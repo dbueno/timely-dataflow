@@ -31,6 +31,13 @@ impl Timestamp {
         }
     }
 
+    /// The iteration of the innermost loop: `ck` in `(e, ⟨c1..ck⟩)`. Panics
+    /// outside any loop. `egress` gives the rest of the timestamp, which
+    /// identifies the run of that loop.
+    pub fn iteration(&self) -> u64 {
+        *self.counters.last().expect("not in a loop")
+    }
+
     pub fn next(&self, action: &TimestampAction) -> Self {
         use TimestampAction::*;
         match action {
