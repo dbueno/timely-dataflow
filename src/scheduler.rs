@@ -311,8 +311,9 @@ mod tests {
         types::{TimestampAction, Vertex},
     };
 
-    #[test]
-    fn counts_are_held_until_the_epoch_is_complete() {
+    /// Input → distinct-count → two outputs. Returns the scheduler and the
+    /// input, distinct and counts vertices.
+    fn distinct_count_graph() -> (Scheduler, VertexId, VertexId, VertexId) {
         let mut g = Graph::new();
         let input = g.add_node(Node::Input);
         let count = g.add_node(Node::Operator(Box::new(DistinctCount::new())));
@@ -321,8 +322,12 @@ mod tests {
         g.add_edge(input, count);
         g.add_edge(count, distinct);
         g.add_edge(count, counts);
-        let mut s = Scheduler::new(g);
+        (Scheduler::new(g), input, distinct, counts)
+    }
 
+    #[test]
+    fn counts_are_held_until_the_epoch_is_complete() {
+        let (mut s, input, distinct, counts) = distinct_count_graph();
         let t = Timestamp::new(0);
         let record = Message::Record;
         for x in [0, 1, 0] {
@@ -346,6 +351,36 @@ mod tests {
             let msg = Message::Count(Box::new(record(x)), n);
             assert!(s.output.contains(&(counts, msg, t.clone())));
         }
+        assert!(s.queue.is_empty());
+        assert!(s.active.is_empty());
+    }
+
+    #[test]
+    fn epoch_completes_while_the_input_stays_open() {
+        let (mut s, input, distinct, counts) = distinct_count_graph();
+        let record = Message::Record(0);
+        let count = |n| Message::Count(Box::new(Message::Record(0)), n);
+        let (t0, t1) = (Timestamp::new(0), Timestamp::new(1));
+
+        s.push_input(input, record.clone());
+        s.push_input(input, record.clone());
+        s.run();
+        assert_eq!(s.output, [(distinct, record.clone(), t0.clone())]);
+
+        s.output.clear();
+        s.advance_epoch(input);
+        s.push_input(input, record.clone());
+        s.run();
+        // messages are delivered before notifications
+        assert_eq!(
+            s.output,
+            [(distinct, record, t1.clone()), (counts, count(2), t0)]
+        );
+
+        s.output.clear();
+        s.close_input(input);
+        s.run();
+        assert_eq!(s.output, [(counts, count(1), t1)]);
         assert!(s.queue.is_empty());
         assert!(s.active.is_empty());
     }
