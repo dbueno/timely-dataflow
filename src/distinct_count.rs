@@ -61,5 +61,9 @@ pub fn distinct_count_example() {
     s.push_input(inp, types::Message::Record(0));
     s.push_input(inp, types::Message::Record(1));
     s.push_input(inp, types::Message::Record(0));
+    s.close_input(inp);
     s.run();
+    for (v, msg, time) in &s.output {
+        println!("{v} {time}: {msg}");
+    }
 }
