@@ -208,7 +208,8 @@ impl Context {
         self.generated.push(Event::Message { edge, msg, time });
     }
 
-    /// `this.NotifyAt(t)`. Panics if `time` is not `≥` the callback's time.
+    /// `this.NotifyAt(t)`. Asking again while the notification is waiting does
+    /// nothing. Panics if `time` is not `≥` the callback's time.
     pub fn notify_at(&mut self, time: Timestamp) {
         self.check_time("notify_at", &time);
         self.generated.push(Event::Notification {

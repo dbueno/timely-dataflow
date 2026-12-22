@@ -26,8 +26,10 @@ pub struct Scheduler {
     pub summaries: HashMap<(Location, Location), PathSummary>,
     /// Pointstamps with at least one unprocessed event.
     pub active: HashMap<Pointstamp, PointstampCounts>,
-    /// Events not yet delivered.
-    pub queue: VecDeque<Event>,
+    /// Messages not yet delivered, in the order they were sent.
+    pub messages: VecDeque<(EdgeId, Message, Timestamp)>,
+    /// Notifications asked for and not yet delivered, each at most once.
+    pub notifications: Vec<(VertexId, Timestamp)>,
     /// Each input's current epoch, or `None` once it is closed.
     pub input_epochs: HashMap<VertexId, Option<u64>>,
     /// Messages that reached an output vertex, for the external consumer.
@@ -45,7 +47,8 @@ impl Scheduler {
             graph,
             summaries,
             active: Default::default(),
-            queue: Default::default(),
+            messages: Default::default(),
+            notifications: Default::default(),
             input_epochs,
             output: Default::default(),
         };
@@ -159,22 +162,31 @@ impl Scheduler {
             .unwrap_or_else(|| panic!("{input} is closed"));
         let edge_ids: Vec<_> = self.graph.outgoing(input).collect();
         for edge in edge_ids {
-            let time = Timestamp::new(epoch);
             let e = Event::Message {
-                edge: edge,
+                edge,
                 msg: msg.clone(),
-                time: time.clone(),
+                time: Timestamp::new(epoch),
             };
             log::trace!("push: {input} {e}");
-            self.queue.push_back(e);
-            self.update(
-                Pointstamp {
-                    time,
-                    location: Location::Edge(edge),
-                },
-                1,
-            );
+            self.enqueue(e);
         }
+    }
+
+    /// Adds an event and counts its pointstamp. Asking again for a
+    /// notification that is already waiting does nothing.
+    fn enqueue(&mut self, e: Event) {
+        let p = e.pointstamp();
+        match e {
+            Event::Message { edge, msg, time } => self.messages.push_back((edge, msg, time)),
+            Event::Notification { vertex, time } => {
+                let n = (vertex, time);
+                if self.notifications.contains(&n) {
+                    return;
+                }
+                self.notifications.push(n);
+            }
+        }
+        self.update(p, 1);
     }
 
     /// Marks `input`'s current epoch complete: adds the pointstamp for the
@@ -254,8 +266,7 @@ impl Scheduler {
     /// handled. In that order, so the frontier never passes work still to come.
     fn finish(&mut self, delivered: Pointstamp, generated: Vec<Event>) {
         for e in generated {
-            self.update(e.pointstamp(), 1);
-            self.queue.push_back(e);
+            self.enqueue(e);
         }
         self.update(delivered, -1);
     }
@@ -263,38 +274,29 @@ impl Scheduler {
     /// Delivers one event: a message, or a notification in the frontier.
     /// Returns false when nothing can be delivered.
     pub fn step(&mut self) -> bool {
-        use Event::*;
-        if let Some(i) = self
-            .queue
-            .iter()
-            .position(|e| matches!(e, Event::Message { .. }))
-        {
-            let e = self.queue.remove(i).unwrap();
-            let delivered = e.pointstamp();
-            let Message { edge, msg, time } = e else {
-                unreachable!()
+        if let Some((edge, msg, time)) = self.messages.pop_front() {
+            let delivered = Pointstamp {
+                time: time.clone(),
+                location: Location::Edge(edge),
             };
             let generated = self.deliver_message(edge, msg, time);
             self.finish(delivered, generated);
             return true;
         }
-        if let Some(i) = self.queue.iter().position(|e| {
-            matches!(e, Event::Notification { .. })
-                && self
-                    .active
-                    .get(&e.pointstamp())
-                    .is_some_and(|c| c.precursor == 0)
-        }) {
-            let e = self.queue.remove(i).unwrap();
-            let delivered = e.pointstamp();
-            let Notification { vertex, time } = e else {
-                unreachable!()
+        for i in 0..self.notifications.len() {
+            let (vertex, time) = &self.notifications[i];
+            let delivered = Pointstamp {
+                time: time.clone(),
+                location: Location::Vertex(*vertex),
             };
-            let generated = self.deliver_notification(vertex, time);
-            self.finish(delivered, generated);
-            return true;
+            if self.active[&delivered].precursor == 0 {
+                let (vertex, time) = self.notifications.remove(i);
+                let generated = self.deliver_notification(vertex, time);
+                self.finish(delivered, generated);
+                return true;
+            }
         }
-        return false;
+        false
     }
 
     /// Steps until nothing can be delivered.
@@ -351,7 +353,8 @@ mod tests {
             let msg = Message::Count(Box::new(record(x)), n);
             assert!(s.output.contains(&(counts, msg, t.clone())));
         }
-        assert!(s.queue.is_empty());
+        assert!(s.messages.is_empty());
+        assert!(s.notifications.is_empty());
         assert!(s.active.is_empty());
     }
 
@@ -381,7 +384,49 @@ mod tests {
         s.close_input(input);
         s.run();
         assert_eq!(s.output, [(counts, count(1), t1)]);
-        assert!(s.queue.is_empty());
+        assert!(s.messages.is_empty());
+        assert!(s.notifications.is_empty());
+        assert!(s.active.is_empty());
+    }
+
+    /// Asks twice for the same notification, then once more from inside the
+    /// first one. Sends the number of each notification.
+    #[derive(Default)]
+    struct AskAgain {
+        notified: usize,
+    }
+
+    impl Vertex for AskAgain {
+        fn on_recv(&mut self, ctx: &mut Context, _edge: EdgeId, _msg: Message, time: Timestamp) {
+            ctx.notify_at(time.clone());
+            ctx.notify_at(time);
+        }
+
+        fn on_notify(&mut self, ctx: &mut Context, time: Timestamp) {
+            self.notified += 1;
+            ctx.send_by(ctx.output(0), Message::Record(self.notified), time.clone());
+            if self.notified == 1 {
+                ctx.notify_at(time);
+            }
+        }
+    }
+
+    #[test]
+    fn waiting_notification_is_not_added_twice() {
+        let mut g = Graph::new();
+        let input = g.add_node(Node::Input);
+        let ask = g.add_node(Node::Operator(Box::new(AskAgain::default())));
+        let output = g.add_node(Node::Output);
+        g.add_edge(input, ask);
+        g.add_edge(ask, output);
+        let mut s = Scheduler::new(g);
+
+        s.push_input(input, Message::Record(0));
+        s.close_input(input);
+        s.run();
+        let nth = |n| (output, Message::Record(n), Timestamp::new(0));
+        assert_eq!(s.output, [1, 2].map(nth));
+        assert!(s.notifications.is_empty());
         assert!(s.active.is_empty());
     }
 
@@ -427,7 +472,8 @@ mod tests {
         s.close_input(input);
         s.run();
         assert_eq!(s.output, [(output, Message::Record(7), Timestamp::new(0))]);
-        assert!(s.queue.is_empty());
+        assert!(s.messages.is_empty());
+        assert!(s.notifications.is_empty());
         assert!(s.active.is_empty());
     }
 
@@ -478,7 +524,8 @@ mod tests {
             (output, msg, Timestamp::new(0))
         };
         assert_eq!(s.output, [0, 1, 2, 3].map(report));
-        assert!(s.queue.is_empty());
+        assert!(s.messages.is_empty());
+        assert!(s.notifications.is_empty());
         assert!(s.active.is_empty());
     }
 }
