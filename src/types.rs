@@ -142,7 +142,15 @@ pub enum Event {
 impl Event {
     /// `(t, e)` for a message on `e`, `(t, v)` for a notification at `v`.
     pub fn pointstamp(&self) -> Pointstamp {
-        unimplemented!()
+        use Event::*;
+        let (time, location) = match self {
+            Message { time, edge, .. } => (time, Location::Edge(*edge)),
+            Notification { vertex, time } => (time, Location::Vertex(*vertex)),
+        };
+        Pointstamp {
+            time: time.clone(),
+            location,
+        }
     }
 }
 

@@ -1,15 +1,12 @@
 //! A single-threaded timely dataflow scheduler (§2.3).
 
-use std::{
-    collections::{HashMap, VecDeque},
-    env::set_var,
-};
+use std::collections::{HashMap, VecDeque};
 
 use crate::{
     app::all_pairs,
-    graph::Graph,
+    graph::{Graph, Node},
     summary::PathSummary,
-    types::{Event, Location, Message, Pointstamp, Timestamp, VertexId},
+    types::{Context, EdgeId, Event, Location, Message, Pointstamp, Timestamp, VertexId},
 };
 
 /// The counts kept for each active pointstamp.
@@ -42,14 +39,26 @@ impl Scheduler {
     /// with occurrence count one and precursor count zero.
     pub fn new(graph: Graph) -> Self {
         let summaries = Self::compute_summaries(&graph);
-        Scheduler {
+        let inputs: Vec<_> = graph.inputs().collect();
+        let input_epochs = inputs.iter().map(|&input| (input, Some(0))).collect();
+        let mut s = Scheduler {
             graph,
             summaries,
             active: Default::default(),
             queue: Default::default(),
-            input_epochs: Default::default(),
+            input_epochs,
             output: Default::default(),
-        }
+        };
+        inputs.into_iter().for_each(|input| {
+            s.update(
+                Pointstamp {
+                    time: Timestamp::new(0),
+                    location: Location::Vertex(input),
+                },
+                1,
+            )
+        });
+        s
     }
 
     /// Computes `Ψ[l1, l2]` for every pair of connected locations.
@@ -145,20 +154,26 @@ impl Scheduler {
     pub fn push_input(&mut self, input: VertexId, msg: Message) {
         let epoch = self
             .input_epochs
-            .entry(input)
-            .or_insert_with(|| Some(0))
-            .unwrap();
-        for edge in self.graph.outgoing(input) {
+            .get(&input)
+            .expect("not an input")
+            .unwrap_or_else(|| panic!("{input} is closed"));
+        let edge_ids: Vec<_> = self.graph.outgoing(input).collect();
+        for edge in edge_ids {
+            let time = Timestamp::new(epoch);
             let e = Event::Message {
                 edge: edge,
                 msg: msg.clone(),
-                time: Timestamp {
-                    epoch,
-                    counters: vec![0],
-                },
+                time: time.clone(),
             };
             log::trace!("push: {input} {e}");
             self.queue.push_back(e);
+            self.update(
+                Pointstamp {
+                    time,
+                    location: Location::Edge(edge),
+                },
+                1,
+            );
         }
     }
 
@@ -191,10 +206,80 @@ impl Scheduler {
         );
     }
 
+    fn deliver_message(&mut self, edge: EdgeId, msg: Message, time: Timestamp) -> Vec<Event> {
+        let v = self.graph.edge(edge).dst;
+        let outputs: Vec<_> = self.graph.outgoing(v).collect();
+        let generated = match self.graph.node_mut(v) {
+            Node::Operator(op) => {
+                let mut ctx = Context::new(v, time.clone(), outputs);
+                op.on_recv(&mut ctx, edge, msg, time);
+                ctx.generated
+            }
+            Node::Loop(a) => {
+                let t = a.apply(&time);
+                outputs
+                    .into_iter()
+                    .map(|e| Event::Message {
+                        edge: e,
+                        msg: msg.clone(),
+                        time: t.clone(),
+                    })
+                    .collect()
+            }
+            Node::Output => {
+                self.output.push((v, msg, time));
+                vec![]
+            }
+            Node::Input => panic!("message sent to input {v}"),
+        };
+        generated
+    }
+
+    fn deliver_notification(&mut self, vertex: VertexId, time: Timestamp) -> Vec<Event> {
+        let outputs: Vec<_> = self.graph.outgoing(vertex).collect();
+        match self.graph.node_mut(vertex) {
+            Node::Operator(op) => {
+                let mut ctx = Context::new(vertex, time.clone(), outputs);
+                op.on_notify(&mut ctx, time);
+                ctx.generated
+            }
+            // only operators can call `notify_at`
+            Node::Loop(_) | Node::Output | Node::Input => {
+                panic!("notification at non-operator {vertex}")
+            }
+        }
+    }
+
     /// Delivers one event: a message, or a notification in the frontier.
     /// Returns false when nothing can be delivered.
     pub fn step(&mut self) -> bool {
-        unimplemented!()
+        use Event::*;
+        if let Some(i) = self
+            .queue
+            .iter()
+            .position(|e| matches!(e, Event::Message { .. }))
+        {
+            let Message { edge, msg, time } = self.queue.remove(i).unwrap() else {
+                unreachable!()
+            };
+            // deliver event
+            self.deliver_message(edge, msg, time);
+            return true;
+        }
+        if let Some(i) = self.queue.iter().position(|e| {
+            matches!(e, Event::Notification { .. })
+                && self
+                    .active
+                    .get(&e.pointstamp())
+                    .is_some_and(|c| c.precursor == 0)
+        }) {
+            let Notification { vertex, time } = self.queue.remove(i).unwrap() else {
+                unreachable!()
+            };
+            self.deliver_notification(vertex, time);
+            return true;
+        }
+        return false;
     }
 
     /// Steps until nothing can be delivered.
