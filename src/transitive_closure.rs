@@ -42,8 +42,6 @@ struct Run {
     paths: HashSet<(usize, usize)>,
     /// `Δpath`: the paths first found in the current iteration.
     delta: Vec<(usize, usize)>,
-    /// Whether a notification for the current iteration was asked for.
-    asked: bool,
 }
 
 impl Vertex for ExtendPaths {
@@ -56,16 +54,12 @@ impl Vertex for ExtendPaths {
         if run.paths.insert((a, b)) {
             run.delta.push((a, b));
         }
-        if !run.asked {
-            run.asked = true;
-            ctx.notify_at(time);
-        }
+        ctx.notify_at(time);
     }
 
     fn on_notify(&mut self, ctx: &mut Context, time: Timestamp) {
         let id = time.egress();
         let run = self.runs.get_mut(&id).expect("notified without a message");
-        run.asked = false;
         let delta = std::mem::take(&mut run.delta);
         if time.iteration() == 0 {
             // all the edges have arrived, so paths can be extended from here on
