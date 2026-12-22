@@ -61,6 +61,21 @@ impl PathSummary {
         }
         out
     }
+
+    /// `(k, a, b)` for canonical `actions`: leave `k` loops, add `a` to the
+    /// innermost counter left, then append the counters `b`. Between summaries
+    /// that `plus` accepts, the lesser key gives the earlier timestamp.
+    fn key(actions: &[TimestampAction]) -> (usize, usize, Vec<usize>) {
+        let (mut k, mut a, mut b) = (0, 0, vec![]);
+        for action in actions {
+            match action {
+                TimestampAction::Egress => k += 1,
+                TimestampAction::Ingress => b.push(0),
+                TimestampAction::Feedback => *b.last_mut().unwrap_or(&mut a) += 1,
+            }
+        }
+        (k, a, b)
+    }
 }
 
 impl ZeroClosed for PathSummary {}
@@ -76,22 +91,75 @@ impl Semiring for PathSummary {
         }
     }
 
-    // Needs to return `self` on a tie
+    /// The summary that gives the earlier timestamp; `self` on a tie. Panics
+    /// if neither is earlier for every timestamp, which takes a malformed
+    /// graph or a path that re-enters a loop without an outer feedback.
     fn plus(&self, other: &Self) -> Self {
         match (&self.actions, &other.actions) {
             (None, _) => other.clone(),
             (_, None) => self.clone(),
             (Some(x), Some(y)) => {
-                if x == y {
-                    return self.clone();
-                } else {
-                    panic!("not equal shape")
-                }
+                let (p, q) = (Self::key(x), Self::key(y));
+                let (min, lo, hi) = if q < p { (other, q, p) } else { (self, p, q) };
+                assert_eq!(
+                    lo.2.len() + hi.0,
+                    hi.2.len() + lo.0,
+                    "paths end at different loop depths: {x:?}, {y:?}"
+                );
+                assert!(
+                    lo.0 == hi.0 || hi.1 > 0,
+                    "path leaves and re-enters a loop without feedback: {x:?}, {y:?}"
+                );
+                min.clone()
             }
         }
     }
 
     fn times(&self, other: &Self) -> Self {
         self.then(other)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use TimestampAction::*;
+
+    fn path(actions: &[TimestampAction]) -> PathSummary {
+        actions.iter().fold(PathSummary::one(), |s, &a| {
+            s.then(&PathSummary::from_action(a))
+        })
+    }
+
+    #[test]
+    fn plus_keeps_the_earlier_summary() {
+        for (lo, hi) in [
+            // once around a loop
+            (path(&[]), path(&[Feedback])),
+            (path(&[Ingress]), path(&[Ingress, Feedback])),
+            // once around the outer loop, from inside the inner one
+            (path(&[]), path(&[Egress, Feedback, Ingress])),
+            (path(&[Feedback]), path(&[Egress, Feedback, Ingress])),
+            // the outer counter decides, whatever the inner one is
+            (
+                path(&[Egress, Feedback, Ingress, Feedback]),
+                path(&[Egress, Feedback, Feedback, Ingress]),
+            ),
+        ] {
+            assert_eq!(lo.plus(&hi), lo);
+            assert_eq!(hi.plus(&lo), lo);
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "without feedback")]
+    fn plus_rejects_reentry_without_feedback() {
+        path(&[]).plus(&path(&[Egress, Ingress]));
+    }
+
+    #[test]
+    #[should_panic(expected = "different loop depths")]
+    fn plus_rejects_different_depths() {
+        path(&[]).plus(&path(&[Ingress]));
     }
 }

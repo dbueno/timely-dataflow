@@ -306,7 +306,10 @@ impl Scheduler {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::distinct_count::DistinctCount;
+    use crate::{
+        distinct_count::DistinctCount,
+        types::{TimestampAction, Vertex},
+    };
 
     #[test]
     fn counts_are_held_until_the_epoch_is_complete() {
@@ -343,6 +346,46 @@ mod tests {
             let msg = Message::Count(Box::new(record(x)), n);
             assert!(s.output.contains(&(counts, msg, t.clone())));
         }
+        assert!(s.queue.is_empty());
+        assert!(s.active.is_empty());
+    }
+
+    /// Sends each message around the loop (output 0) three times, then out of
+    /// it (output 1).
+    struct ThreeTimes;
+
+    impl Vertex for ThreeTimes {
+        fn on_recv(&mut self, ctx: &mut Context, _edge: EdgeId, msg: Message, time: Timestamp) {
+            let output = if time.counters[0] < 3 { 0 } else { 1 };
+            ctx.send_by(ctx.output(output), msg, time);
+        }
+
+        fn on_notify(&mut self, _ctx: &mut Context, _time: Timestamp) {
+            unreachable!()
+        }
+    }
+
+    #[test]
+    fn message_goes_around_a_loop() {
+        let mut g = Graph::new();
+        let input = g.add_node(Node::Input);
+        let ingress = g.add_node(Node::Loop(TimestampAction::Ingress));
+        let body = g.add_node(Node::Operator(Box::new(ThreeTimes)));
+        let feedback = g.add_node(Node::Loop(TimestampAction::Feedback));
+        let egress = g.add_node(Node::Loop(TimestampAction::Egress));
+        let output = g.add_node(Node::Output);
+        g.add_edge(input, ingress);
+        g.add_edge(ingress, body);
+        g.add_edge(body, feedback);
+        g.add_edge(body, egress);
+        g.add_edge(feedback, body);
+        g.add_edge(egress, output);
+        let mut s = Scheduler::new(g);
+
+        s.push_input(input, Message::Record(7));
+        s.close_input(input);
+        s.run();
+        assert_eq!(s.output, [(output, Message::Record(7), Timestamp::new(0))]);
         assert!(s.queue.is_empty());
         assert!(s.active.is_empty());
     }
