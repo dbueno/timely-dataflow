@@ -130,6 +130,8 @@ pub struct Pointstamp {
 pub enum Message {
     Record(usize),
     Count(Box<Message>, usize),
+    /// An edge or path from the first node to the second.
+    Pair(usize, usize),
 }
 
 /// An unprocessed event: a queued `OnRecv` or `OnNotify` invocation.
