@@ -250,6 +250,16 @@ impl Scheduler {
         }
     }
 
+    /// Queues the events a callback generated, then retires the event it
+    /// handled. In that order, so the frontier never passes work still to come.
+    fn finish(&mut self, delivered: Pointstamp, generated: Vec<Event>) {
+        for e in generated {
+            self.update(e.pointstamp(), 1);
+            self.queue.push_back(e);
+        }
+        self.update(delivered, -1);
+    }
+
     /// Delivers one event: a message, or a notification in the frontier.
     /// Returns false when nothing can be delivered.
     pub fn step(&mut self) -> bool {
@@ -259,11 +269,13 @@ impl Scheduler {
             .iter()
             .position(|e| matches!(e, Event::Message { .. }))
         {
-            let Message { edge, msg, time } = self.queue.remove(i).unwrap() else {
+            let e = self.queue.remove(i).unwrap();
+            let delivered = e.pointstamp();
+            let Message { edge, msg, time } = e else {
                 unreachable!()
             };
-            // deliver event
-            self.deliver_message(edge, msg, time);
+            let generated = self.deliver_message(edge, msg, time);
+            self.finish(delivered, generated);
             return true;
         }
         if let Some(i) = self.queue.iter().position(|e| {
@@ -273,10 +285,13 @@ impl Scheduler {
                     .get(&e.pointstamp())
                     .is_some_and(|c| c.precursor == 0)
         }) {
-            let Notification { vertex, time } = self.queue.remove(i).unwrap() else {
+            let e = self.queue.remove(i).unwrap();
+            let delivered = e.pointstamp();
+            let Notification { vertex, time } = e else {
                 unreachable!()
             };
-            self.deliver_notification(vertex, time);
+            let generated = self.deliver_notification(vertex, time);
+            self.finish(delivered, generated);
             return true;
         }
         return false;
@@ -285,5 +300,50 @@ impl Scheduler {
     /// Steps until nothing can be delivered.
     pub fn run(&mut self) {
         while self.step() {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::distinct_count::DistinctCount;
+
+    #[test]
+    fn counts_are_held_until_the_epoch_is_complete() {
+        let mut g = Graph::new();
+        let input = g.add_node(Node::Input);
+        let count = g.add_node(Node::Operator(Box::new(DistinctCount::new())));
+        let distinct = g.add_node(Node::Output);
+        let counts = g.add_node(Node::Output);
+        g.add_edge(input, count);
+        g.add_edge(count, distinct);
+        g.add_edge(count, counts);
+        let mut s = Scheduler::new(g);
+
+        let t = Timestamp::new(0);
+        let record = Message::Record;
+        for x in [0, 1, 0] {
+            s.push_input(input, record(x));
+        }
+        s.run();
+        assert_eq!(
+            s.output,
+            [
+                (distinct, record(0), t.clone()),
+                (distinct, record(1), t.clone()),
+            ]
+        );
+
+        s.output.clear();
+        s.close_input(input);
+        s.run();
+        // the counts come out in hash order
+        assert_eq!(s.output.len(), 2);
+        for (x, n) in [(0, 2), (1, 1)] {
+            let msg = Message::Count(Box::new(record(x)), n);
+            assert!(s.output.contains(&(counts, msg, t.clone())));
+        }
+        assert!(s.queue.is_empty());
+        assert!(s.active.is_empty());
     }
 }
